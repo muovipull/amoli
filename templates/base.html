@@ -3,9 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Duolingo-klooni</title>
-    
-    <!-- ESTETÄÄN VALKOINEN VÄLÄHDYS SUORITTAMALLA TÄMÄ ENNEN SIVUN PIIRTOA -->
+    <title>Anatomia-polku</title>
+
     <script>
         (function() {
             if (localStorage.getItem("theme") === "dark") {
@@ -31,9 +30,8 @@
         {% block content %}{% endblock %}
     </div>
 
-    <!-- OPPITUNTIMODAALI -->
     <div id="lesson-modal" class="modal hidden">
-        <button class="btn" style="background:#888; align-self:flex-end;" onclick="document.getElementById('lesson-modal').classList.add('hidden')">X</button>
+        <button class="btn" style="background:#888; align-self:flex-end;" onclick="closeLessonModal()">X</button>
         <div id="question-area" style="flex:1; margin-top:30px;"></div>
         <div id="feedback-area"></div>
     </div>

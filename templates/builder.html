@@ -1,127 +1,343 @@
 {% extends 'base.html' %}
 {% block content %}
-<h2>🛠️ Tehtävätehdas & Osiot</h2>
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <h2>🦴 Anatomian Tehtävätehdas & Osiot</h2>
+    <a href="{{ url_for('admin_logout') }}" class="btn" style="background:#888; padding:8px 14px; font-size:14px;">Lukitse admin</a>
+</div>
 
 <div class="card">
-    <h3>1. Lisää uusi Jakso / Osa</h3>
-    <input type="text" id="sec-title" placeholder="Esim. Osa 2: Jatkotaso" style="width:100%; padding:10px; margin-bottom:10px;">
+    <h3>1. Lisää uusi Jakso / Kokonaisuus</h3>
+    <input type="text" id="sec-title" placeholder="Esim. Osa 3: Hermosto ja aistit" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
     <button class="btn" onclick="addSection()">Luo Jakso</button>
 </div>
 
 <div class="card">
-    <h3>2. Lisää Osa / Yksikkö</h3>
-    <select id="sec-select" style="width:100%; padding:10px; margin-bottom:10px;">
+    <h3>2. Lisää Osa / Elimistö</h3>
+    <select id="sec-select" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
         {% for s in sections %}
             <option value="{{ s.id }}">{{ s.title }}</option>
         {% endfor %}
     </select>
-    <input type="text" id="unit-title" placeholder="Osion nimi" style="width:100%; padding:10px; margin-bottom:10px;">
-    <input type="text" id="unit-desc" placeholder="Kuvaus" style="width:100%; padding:10px; margin-bottom:10px;">
+    <input type="text" id="unit-title" placeholder="Esim. Yksikkö 3: Keskushermosto" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
+    <input type="text" id="unit-desc" placeholder="Kuvaus (esim. Aivojen osat ja selkäydin)" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
     <button class="btn" onclick="addUnit()">Luo Osa</button>
 </div>
 
 <div class="card">
     <h3>3. Lisää uusi Oppitunti</h3>
-    <select id="lesson-unit-select" style="width:100%; padding:10px; margin-bottom:10px;">
+    <select id="lesson-unit-select" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
         {% for u in units %}
-            <option value="{{ u.id }}">{{ u.title }}</option>
+            <option value="{{ u.id }}">{{ u.title }} ({{ u.section_title }})</option>
         {% endfor %}
     </select>
-    <input type="text" id="lesson-title" placeholder="Oppitunnin nimi (esim. Oppitunti 2: Kysymykset)" style="width:100%; padding:10px; margin-bottom:10px;">
+    <input type="text" id="lesson-title" placeholder="Oppitunnin nimi (esim. Oppitunti 3: Aivolohkot)" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
     <button class="btn" onclick="addLesson()">Luo Oppitunti</button>
 </div>
 
 <div class="card">
-    <h3>4. Lisää Tehtävä</h3>
+    <h3>4. Lisää Anatomiatehtävä</h3>
     <label>Valitse oppitunti:</label>
-    <select id="lesson-select" style="width:100%; padding:10px; margin-bottom:10px;">
+    <select id="lesson-select" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
         {% for l in lessons %}
-            <option value="{{ l.id }}">{{ l.title }}</option>
+            <option value="{{ l.id }}">{{ l.title }} — {{ l.unit_title }}</option>
         {% endfor %}
     </select>
-    
+
     <label>Tehtävätyyppi:</label>
-    <select id="q-type" onchange="updateBuilderForm()" style="width:100%; padding:10px; margin-bottom:10px;">
-        <option value="choice">Monivalinta (valitse oikea vastaus vaihtoehdoista)</option>
-        <option value="wordbank">Sanajärjestys / Sanapankki</option>
-        <option value="input">Kirjoitustehtävä (vastaa kirjoittamalla)</option>
+    <select id="q-type" onchange="updateBuilderForm()" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
+        <option value="choice">Monivalinta (valitse oikea rakenne tai termi)</option>
+        <option value="hotspot">Klikkaa oikea kohta kuvasta</option>
+        <option value="label_image">Nimeä eri kohtia kuvasta</option>
+        <option value="truefalse">Väittämä (Totta vai Epätosi)</option>
+        <option value="matching">Parien yhdistäminen (esim. Latina = Suomi)</option>
+        <option value="wordbank">Sanapankki / Rakennerivi</option>
+        <option value="input">Kirjoitustehtävä (latinalainen tai suomenkielinen termi)</option>
     </select>
 
-    <input type="text" id="q-prompt" placeholder="Kysymys tai lause suomeksi (esim. 'Miten sanotaan Hei?')" style="width:100%; padding:10px; margin-bottom:10px;">
-    <input type="text" id="q-answer" placeholder="Oikea vastaus (esim. 'Hello')" style="width:100%; padding:10px; margin-bottom:10px;">
-    
+    <input type="text" id="q-prompt" placeholder="Kysymys (esim. 'Klikkaa kuvasta reisiluu (femur)')" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
+    <input type="text" id="q-answer" placeholder="Oikea vastaus (hotspot: '52%,68%', label_image: 'Solisluu=48%,22%, Olkaluu=32%,42%')" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
+
     <div id="choices-container">
-        <input type="text" id="q-choices" placeholder="Väärät vaihtoehdot pilkulla erotettuna (esim. 'Hi,Bye,Morning')" style="width:100%; padding:10px; margin-bottom:10px;">
+        <input type="text" id="q-choices" placeholder="Väärät vaihtoehdot (tai hotspot-toleranssi %, esim. '12')" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
     </div>
-    
-    <div id="builder-help" style="font-size: 13px; opacity: 0.8; margin-bottom: 15px; background: var(--bg-color); padding: 10px; border-radius: 8px; border: 1px dashed var(--border-color);">
-        ℹ️ <strong>Monivalinta:</strong> Anna oikea vastaus ja väärät vaihtoehdot pilkulla erotettuna. Sovellus sekoittaa ne automaattisesti käyttäjälle.
+
+    <div style="background: var(--bg-color); border: 2px solid var(--border-color); border-radius: 12px; padding: 12px; margin-bottom: 12px;">
+        <label style="display:block; font-weight:700; margin-bottom:6px;">🖼️ Kuva tehtävään</label>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+            <input type="file" id="q-image-file" accept=".png,.jpg,.jpeg,.gif,.webp" style="flex:1; min-width:200px; padding:8px;">
+            <button type="button" class="btn" style="background:var(--duo-blue); padding:8px 14px; font-size:13px;" onclick="uploadImage()">Lataa kuva</button>
+        </div>
+        <input type="text" id="q-image-url" placeholder="Kuvan URL-osoite (tai lataa tiedosto yllä)" style="width:100%; padding:10px; box-sizing:border-box;">
+
+        <div id="image-preview-wrap" style="margin-top:10px; display:none;">
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px;">
+                <button type="button" id="pick-mode-btn" class="btn" style="background:var(--duo-blue); padding:6px 12px; font-size:12px;" onclick="togglePickMode()">🎯 Klikkaustila: PÄÄLLÄ</button>
+                <input type="text" id="label-name-input" placeholder="Kohdan nimi (nimeämiseen, esim. Solisluu)" style="flex:1; min-width:180px; padding:6px 10px; font-size:13px;">
+                <button type="button" class="btn" style="background:#888; padding:6px 12px; font-size:12px;" onclick="clearBuilderCoords()">Tyhjennä pisteet</button>
+            </div>
+            <p id="coord-helper-text" style="font-size:12px; opacity:0.85; margin:0 0 8px 0;">Klikkaa kohtaa kuvasta kun haluat tallentaa koordinaatin.</p>
+            <div style="position:relative; display:inline-block; max-width:100%;">
+                <img id="image-preview" src="" alt="Esikatselu" onclick="pickImageCoord(event)" style="max-width:100%; max-height:260px; cursor:crosshair; border-radius:10px; border:2px solid var(--border-color);">
+                <div id="builder-markers-layer" style="position:absolute; inset:0; pointer-events:none;"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="builder-help" style="font-size: 13px; opacity: 0.85; margin-bottom: 15px; background: var(--bg-color); padding: 10px; border-radius: 8px; border: 1px dashed var(--border-color);">
+        ℹ️ <strong>Monivalinta:</strong> Anna oikea vastaus ja väärät vaihtoehdot pilkulla erotettuna.
     </div>
 
     <button class="btn" onclick="addQuestion()">Tallenna Tehtävä</button>
 </div>
 
+<div class="card">
+    <h3>5. Olemassa olevat tehtävät ({{ questions|length }})</h3>
+    {% for q in questions %}
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--border-color);">
+            <div style="display:flex; align-items:center; gap:12px;">
+                {% if q.image_url %}
+                    <img src="{{ q.image_url }}" alt="" style="width:48px; height:48px; object-fit:cover; border-radius:8px; border:1px solid var(--border-color);">
+                {% endif %}
+                <div>
+                    <strong>[{{ q.type }}]</strong> {{ q.prompt }}<br>
+                    <span style="opacity:0.8; font-size:13px;">Vastaus: <strong>{{ q.answer }}</strong> | Oppitunti: {{ q.lesson_title }}</span>
+                </div>
+            </div>
+            <button class="btn" style="background:var(--duo-red); padding:6px 10px; font-size:12px;" onclick="deleteQuestion({{ q.id }})">Poista</button>
+        </div>
+    {% else %}
+        <p>Ei tehtäviä vielä.</p>
+    {% endfor %}
+</div>
+
 <script>
-function updateBuilderForm() {
-    const type = document.getElementById('q-type').value;
-    const choicesContainer = document.getElementById('choices-container');
-    const helpBox = document.getElementById('builder-help');
-    const ansInput = document.getElementById('q-answer');
-    
-    if (type === 'choice') {
-        choicesContainer.style.display = 'block';
-        ansInput.placeholder = "Oikea vastaus englanniksi (esim. 'Hello')";
-        helpBox.innerHTML = `ℹ️ <strong>Monivalinta:</strong> Anna oikea vastaus ja väärät vaihtoehdot pilkulla erotettuna. Sovellus sekoittaa ne automaattisesti käyttäjälle.`;
-    } else if (type === 'wordbank') {
-        choicesContainer.style.display = 'block';
-        ansInput.placeholder = "Koko oikea lause (esim. 'Hello, how are you')";
-        helpBox.innerHTML = `ℹ️ <strong>Sanajärjestys:</strong> 'Oikea vastaus' on koko lause. 'Väärät vaihtoehdot' ovat ylimääräisiä sanoja sekaan (pilkulla erotettuna).`;
-    } else if (type === 'input') {
-        choicesContainer.style.display = 'none';
-        ansInput.placeholder = "Oikea vastaus (esim. 'Good morning')";
-        helpBox.innerHTML = `ℹ️ <strong>Kirjoitustehtävä:</strong> Käyttäjä kirjoittaa vastauksen näppäimistöllä. Vaihtoehtoja ei tarvita.`;
+let pickModeEnabled = true;
+
+document.getElementById('q-image-url').addEventListener('input', function() {
+    updatePreview(this.value.trim());
+});
+
+document.getElementById('q-answer').addEventListener('input', function() {
+    renderBuilderMarkers();
+});
+
+function togglePickMode() {
+    pickModeEnabled = !pickModeEnabled;
+    const btn = document.getElementById('pick-mode-btn');
+    const img = document.getElementById('image-preview');
+    if (pickModeEnabled) {
+        btn.textContent = '🎯 Klikkaustila: PÄÄLLÄ';
+        btn.style.background = 'var(--duo-blue)';
+        img.style.cursor = 'crosshair';
+    } else {
+        btn.textContent = '🔒 Klikkaustila: POIS';
+        btn.style.background = '#888';
+        img.style.cursor = 'default';
     }
 }
 
+function clearBuilderCoords() {
+    document.getElementById('q-answer').value = '';
+    renderBuilderMarkers();
+    document.getElementById('coord-helper-text').textContent = 'Pisteet tyhjennetty.';
+}
+
+function updatePreview(url) {
+    const wrap = document.getElementById('image-preview-wrap');
+    const img = document.getElementById('image-preview');
+    if (url) {
+        img.src = url;
+        wrap.style.display = 'block';
+        renderBuilderMarkers();
+    } else {
+        img.src = '';
+        wrap.style.display = 'none';
+    }
+}
+
+function pickImageCoord(e) {
+    if (!pickModeEnabled) return;
+    const rect = e.target.getBoundingClientRect();
+    const xPct = (((e.clientX - rect.left) / rect.width) * 100).toFixed(1) + '%';
+    const yPct = (((e.clientY - rect.top) / rect.height) * 100).toFixed(1) + '%';
+    const coord = `${xPct},${yPct}`;
+    const type = document.getElementById('q-type').value;
+    const ansInput = document.getElementById('q-answer');
+    const labelInput = document.getElementById('label-name-input');
+
+    if (type === 'hotspot') {
+        ansInput.value = coord;
+    } else if (type === 'label_image') {
+        const chosenName = (labelInput && labelInput.value.trim()) ? labelInput.value.trim() : `Kohta ${countExistingLabels(ansInput.value) + 1}`;
+        const cur = ansInput.value.trim();
+        const entry = `${chosenName}=${coord}`;
+        ansInput.value = cur ? `${cur}, ${entry}` : entry;
+        if (labelInput) labelInput.value = '';
+    } else {
+        ansInput.value = coord;
+    }
+
+    renderBuilderMarkers();
+    document.getElementById('coord-helper-text').textContent = `Tallennettu klikkaus: ${coord}`;
+}
+
+function countExistingLabels(val) {
+    if (!val.trim()) return 0;
+    return val.split(',').map(s => s.trim()).filter(Boolean).length;
+}
+
+function renderBuilderMarkers() {
+    const layer = document.getElementById('builder-markers-layer');
+    if (!layer) return;
+    const type = document.getElementById('q-type').value;
+    const raw = (document.getElementById('q-answer').value || '').trim();
+    if (!raw) {
+        layer.innerHTML = '';
+        return;
+    }
+
+    if (type === 'label_image') {
+        const items = raw.split(',').map(part => {
+            const [name, coords] = part.split('=').map(s => (s || '').trim());
+            const [xStr, yStr] = (coords || '').split(',');
+            const x = parseFloat((xStr || '').replace('%', ''));
+            const y = parseFloat((yStr || '').replace('%', ''));
+            return { name, x, y };
+        }).filter(i => i.name && !Number.isNaN(i.x) && !Number.isNaN(i.y));
+
+        layer.innerHTML = items.map((item, idx) =>
+            `<span style="position:absolute; left:${item.x}%; top:${item.y}%; transform:translate(-50%,-50%); background:var(--duo-blue); color:#fff; font-size:11px; font-weight:700; padding:2px 6px; border-radius:999px; border:2px solid #fff;">${idx + 1}: ${escapeHtml(item.name)}</span>`
+        ).join('');
+    } else {
+        const [xStr, yStr] = raw.split(',');
+        const x = parseFloat((xStr || '').replace('%', ''));
+        const y = parseFloat((yStr || '').replace('%', ''));
+        if (!Number.isNaN(x) && !Number.isNaN(y)) {
+            layer.innerHTML = `<span style="position:absolute; left:${x}%; top:${y}%; transform:translate(-50%,-50%); width:16px; height:16px; border-radius:50%; background:var(--duo-green); border:3px solid #fff; display:block;"></span>`;
+        } else {
+            layer.innerHTML = '';
+        }
+    }
+}
+
+function escapeHtml(str) {
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function uploadImage() {
+    const fileInput = document.getElementById('q-image-file');
+    if (!fileInput.files || !fileInput.files[0]) {
+        alert('Valitse ensin kuvatiedosto!');
+        return;
+    }
+    const formData = new FormData();
+    formData.append('image', fileInput.files[0]);
+
+    fetch('/api/upload_image', {
+        method: 'POST',
+        body: formData
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success && data.image_url) {
+            document.getElementById('q-image-url').value = data.image_url;
+            updatePreview(data.image_url);
+            alert('Kuva ladattu!');
+        } else {
+            alert(data.error || 'Kuvan lataus epäonnistui.');
+        }
+    });
+}
+
+function updateBuilderForm() {
+    const type = document.getElementById('q-type').value;
+    const choicesContainer = document.getElementById('choices-container');
+    const choicesInput = document.getElementById('q-choices');
+    const helpBox = document.getElementById('builder-help');
+    const ansInput = document.getElementById('q-answer');
+
+    if (type === 'choice') {
+        choicesContainer.style.display = 'block';
+        choicesInput.placeholder = "Väärät vaihtoehdot pilkulla erotettuna (esim. 'Radius,Ulna,Femur')";
+        ansInput.placeholder = "Oikea vastaus (esim. 'Humerus')";
+        helpBox.innerHTML = `ℹ️ <strong>Monivalinta:</strong> Anna oikea vastaus ja väärät vaihtoehdot pilkulla erotettuna.`;
+    } else if (type === 'hotspot') {
+        choicesContainer.style.display = 'block';
+        choicesInput.placeholder = "Sallittu säde prosentteina (oletus '12', esim. '12')";
+        ansInput.placeholder = "Kohdepiste prosentteina (klikkaa kuvaa tai syötä '52%,68%')";
+        helpBox.innerHTML = `ℹ️ <strong>Klikkaa oikea kohta kuvasta:</strong> Kun klikkaustila on päällä, klikkaa haluamaasi kohtaa kuvasta tallentaaksesi koordinaatin.`;
+    } else if (type === 'label_image') {
+        choicesContainer.style.display = 'block';
+        choicesInput.placeholder = "Valinnainen toleranssi % (oletus '14', esim. '14')";
+        ansInput.placeholder = "Esim. 'Solisluu=48%,22%, Olkaluu=32%,42%'";
+        helpBox.innerHTML = `ℹ️ <strong>Nimeä eri kohtia kuvasta:</strong> Kirjoita kohdan nimi (tai jätä tyhjäksi automaattinumerointia varten) ja klikkaa kohtaa kuvasta kun haluat lisätä sen.`;
+    } else if (type === 'truefalse') {
+        choicesContainer.style.display = 'none';
+        ansInput.placeholder = "Kirjoita 'Totta' tai 'Epätosi'";
+        helpBox.innerHTML = `ℹ️ <strong>Väittämä:</strong> Käyttäjä valitsee vaihtoehdoista <em>Totta</em> tai <em>Epätosi</em>.`;
+    } else if (type === 'matching') {
+        choicesContainer.style.display = 'none';
+        ansInput.placeholder = "Esim. 'Femur=Reisiluu, Tibia=Sääriluu, Humerus=Olkaluu'";
+        helpBox.innerHTML = `ℹ️ <strong>Parien yhdistäminen:</strong> Erota parit pilkulla ja parin osat <code>=</code>-merkillä.`;
+    } else if (type === 'wordbank') {
+        choicesContainer.style.display = 'block';
+        choicesInput.placeholder = "Harhautussanat pilkulla erotettuna (esim. 'reisiluun, sääriluu')";
+        ansInput.placeholder = "Oikea lause (esim. 'Solisluu liittyy rintalastaan')";
+        helpBox.innerHTML = `ℹ️ <strong>Sanapankki:</strong> 'Oikea vastaus' on kokonainen lause, ja 'Vaihtoehdot' tuo ylimääräisiä sanoja sekaan.`;
+    } else if (type === 'input') {
+        choicesContainer.style.display = 'none';
+        ansInput.placeholder = "Oikea vastaus (esim. 'Sternum')";
+        helpBox.innerHTML = `ℹ️ <strong>Kirjoitustehtävä:</strong> Käyttäjä kirjoittaa vastauksen käsin.`;
+    }
+    renderBuilderMarkers();
+}
+
 function addSection() {
-    const title = document.getElementById('sec-title').value;
+    const title = document.getElementById('sec-title').value.trim();
     if (!title) { alert('Syötä jakson nimi!'); return; }
     fetch('/api/add_section', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ title })
-    }).then(() => { alert('Jakso luotu!'); location.reload(); });
+    }).then(() => location.reload());
 }
 
 function addUnit() {
     const section_id = document.getElementById('sec-select').value;
-    const title = document.getElementById('unit-title').value;
-    const description = document.getElementById('unit-desc').value;
+    const title = document.getElementById('unit-title').value.trim();
+    const description = document.getElementById('unit-desc').value.trim();
     if (!title) { alert('Syötä osion nimi!'); return; }
     fetch('/api/add_unit', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ section_id, title, description })
-    }).then(() => { alert('Osa luotu!'); location.reload(); });
+    }).then(() => location.reload());
 }
 
 function addLesson() {
     const unit_id = document.getElementById('lesson-unit-select').value;
-    const title = document.getElementById('lesson-title').value;
+    const title = document.getElementById('lesson-title').value.trim();
     if (!title) { alert('Syötä oppitunnin nimi!'); return; }
     fetch('/api/add_lesson', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ unit_id, title })
-    }).then(() => { alert('Oppitunti luotu!'); location.reload(); });
+    }).then(() => location.reload());
 }
 
 function addQuestion() {
     const lesson_id = document.getElementById('lesson-select').value;
     const type = document.getElementById('q-type').value;
-    const prompt = document.getElementById('q-prompt').value;
-    const answer = document.getElementById('q-answer').value;
-    const choices = type === 'input' ? '' : document.getElementById('q-choices').value;
+    const prompt = document.getElementById('q-prompt').value.trim();
+    const answer = document.getElementById('q-answer').value.trim();
+    const choices = (type === 'choice' || type === 'wordbank' || type === 'hotspot' || type === 'label_image')
+        ? document.getElementById('q-choices').value.trim()
+        : '';
+    const image_url = document.getElementById('q-image-url').value.trim();
 
     if (!prompt || !answer) {
         alert('Täytä vähintään kysymys ja oikea vastaus!');
@@ -131,13 +347,13 @@ function addQuestion() {
     fetch('/api/add_question', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ lesson_id, type, prompt, answer, choices })
-    }).then(() => {
-        alert('Tehtävä tallennettu onnistuneesti!');
-        document.getElementById('q-prompt').value = '';
-        document.getElementById('q-answer').value = '';
-        if (document.getElementById('q-choices')) document.getElementById('q-choices').value = '';
-    });
+        body: JSON.stringify({ lesson_id, type, prompt, answer, choices, image_url })
+    }).then(() => location.reload());
+}
+
+function deleteQuestion(id) {
+    fetch('/api/delete_question/' + id, { method: 'DELETE' })
+        .then(() => location.reload());
 }
 </script>
 {% endblock %}
