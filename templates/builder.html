@@ -5,14 +5,71 @@
     <a href="{{ url_for('admin_logout') }}" class="btn" style="background:#888; padding:8px 14px; font-size:14px;">Lukitse admin</a>
 </div>
 
-<div class="card">
-    <h3>1. Lisää uusi Jakso / Kokonaisuus</h3>
-    <input type="text" id="sec-title" placeholder="Esim. Osa 3: Hermosto ja aistit" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
-    <button class="btn" onclick="addSection()">Luo Jakso</button>
+<div class="card" style="border-left: 6px solid var(--duo-blue);">
+    <h3>✨ Gemini-tehtävägeneraattori</h3>
+    <p style="margin-top:0; opacity:0.85; font-size:14px;">
+        Luo kerralla jopa 25 anatomiatehtävää ja tallenna ne valitulle oppitunnille.
+        {% if not gemini_configured %}
+            <br><span style="color:var(--duo-red); font-weight:700;">Huom: GEMINI_API_KEY-ympäristömuuttujaa ei ole vielä asetettu.</span>
+        {% endif %}
+    </p>
+
+    <label>Kohdeoppitunti:</label>
+    <select id="gemini-lesson-select" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
+        {% for l in lessons %}
+            <option value="{{ l.id }}">{{ l.title }} — {{ l.unit_title }}</option>
+        {% endfor %}
+    </select>
+
+    <div style="display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; margin-bottom:10px;">
+        <input type="text" id="gemini-topic" placeholder="Aihe (esim. Sydämen läpät ja verenkierto)" style="padding:10px; box-sizing:border-box;">
+        <select id="gemini-type" style="padding:10px; box-sizing:border-box;">
+            <option value="choice">Monivalinta</option>
+            <option value="truefalse">Totta / Epätosi</option>
+            <option value="matching">Parien yhdistäminen</option>
+            <option value="wordbank">Sanapankki</option>
+            <option value="input">Kirjoitustehtävä</option>
+        </select>
+        <input type="number" id="gemini-count" value="5" min="1" max="25" title="Tehtävien määrä (1-25)" style="padding:10px; box-sizing:border-box;">
+    </div>
+
+    <input type="text" id="gemini-notes" placeholder="Lisätoiveet (valinnainen, esim. painota latinankielisiä termejä)" style="width:100%; padding:10px; margin-bottom:12px; box-sizing:border-box;">
+
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <button type="button" id="gemini-gen-btn" class="btn" style="background:var(--duo-blue);" onclick="generateGeminiQuestions()">✨ Generoi tehtävät</button>
+        <button type="button" id="gemini-save-all-btn" class="btn" style="display:none;" onclick="saveAllGeminiQuestions()">Tallenna kaikki oppitunnille</button>
+    </div>
+
+    <div id="gemini-status" style="margin-top:10px; font-size:13px; font-weight:600;"></div>
+    <div id="gemini-preview-list" style="margin-top:12px;"></div>
 </div>
 
 <div class="card">
-    <h3>2. Lisää Osa / Elimistö</h3>
+    <h3>1. Lisää, muokkaa tai poista Jakso / Kokonaisuus</h3>
+    <input type="text" id="sec-title" placeholder="Esim. Osa 3: Hermosto ja aistit" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
+    <button class="btn" onclick="addSection()">Luo Jakso</button>
+
+    <div style="margin-top:16px; border-top:1px solid var(--border-color); padding-top:12px;">
+        {% for s in sections %}
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border-color);">
+                <span><strong>{{ s.title }}</strong></span>
+                <div style="display:flex; gap:6px; flex-shrink:0;">
+                    <button type="button" class="btn" style="background:var(--duo-blue); padding:6px 10px; font-size:12px;"
+                        data-id="{{ s.id }}"
+                        data-title="{{ s.title }}"
+                        onclick="editSection(this)">Muokkaa nimeä</button>
+                    <button type="button" class="btn" style="background:var(--duo-red); padding:6px 10px; font-size:12px;"
+                        onclick="deleteSection({{ s.id }}, '{{ s.title|e }}')">Poista</button>
+                </div>
+            </div>
+        {% else %}
+            <p style="opacity:0.8; margin:0;">Ei jaksoja vielä.</p>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="card">
+    <h3>2. Lisää, muokkaa tai poista Osa / Elimistö</h3>
     <select id="sec-select" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
         {% for s in sections %}
             <option value="{{ s.id }}">{{ s.title }}</option>
@@ -21,6 +78,29 @@
     <input type="text" id="unit-title" placeholder="Esim. Yksikkö 3: Keskushermosto" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
     <input type="text" id="unit-desc" placeholder="Kuvaus (esim. Aivojen osat ja selkäydin)" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
     <button class="btn" onclick="addUnit()">Luo Osa</button>
+
+    <div style="margin-top:16px; border-top:1px solid var(--border-color); padding-top:12px;">
+        {% for u in units %}
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border-color);">
+                <div>
+                    <strong>{{ u.title }}</strong><br>
+                    <span style="opacity:0.8; font-size:13px;">{{ u.description or 'Ei kuvausta' }} | Jakso: {{ u.section_title }}</span>
+                </div>
+                <div style="display:flex; gap:6px; flex-shrink:0;">
+                    <button type="button" class="btn" style="background:var(--duo-blue); padding:6px 10px; font-size:12px;"
+                        data-id="{{ u.id }}"
+                        data-section-id="{{ u.section_id }}"
+                        data-title="{{ u.title }}"
+                        data-desc="{{ u.description or '' }}"
+                        onclick="editUnit(this)">Muokkaa</button>
+                    <button type="button" class="btn" style="background:var(--duo-red); padding:6px 10px; font-size:12px;"
+                        onclick="deleteUnit({{ u.id }}, '{{ u.title|e }}')">Poista</button>
+                </div>
+            </div>
+        {% else %}
+            <p style="opacity:0.8; margin:0;">Ei osia vielä.</p>
+        {% endfor %}
+    </div>
 </div>
 
 <div class="card">
@@ -34,8 +114,8 @@
     <button class="btn" onclick="addLesson()">Luo Oppitunti</button>
 </div>
 
-<div class="card">
-    <h3>4. Lisää Anatomiatehtävä</h3>
+<div class="card" id="question-form-card">
+    <h3 id="q-form-heading">4. Lisää Anatomiatehtävä</h3>
     <label>Valitse oppitunti:</label>
     <select id="lesson-select" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
         {% for l in lessons %}
@@ -87,7 +167,10 @@
         ℹ️ <strong>Monivalinta:</strong> Anna oikea vastaus ja väärät vaihtoehdot pilkulla erotettuna.
     </div>
 
-    <button class="btn" onclick="addQuestion()">Tallenna Tehtävä</button>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <button class="btn" id="save-question-btn" onclick="saveQuestion()">Tallenna Tehtävä</button>
+        <button type="button" class="btn" id="cancel-edit-btn" style="background:#888; display:none;" onclick="cancelEditQuestion()">Peruuta muokkaus</button>
+    </div>
 </div>
 
 <div class="card">
@@ -103,7 +186,18 @@
                     <span style="opacity:0.8; font-size:13px;">Vastaus: <strong>{{ q.answer }}</strong> | Oppitunti: {{ q.lesson_title }}</span>
                 </div>
             </div>
-            <button class="btn" style="background:var(--duo-red); padding:6px 10px; font-size:12px;" onclick="deleteQuestion({{ q.id }})">Poista</button>
+            <div style="display:flex; gap:6px; flex-shrink:0;">
+                <button type="button" class="btn" style="background:var(--duo-blue); padding:6px 10px; font-size:12px;"
+                    data-id="{{ q.id }}"
+                    data-lesson-id="{{ q.lesson_id }}"
+                    data-type="{{ q.type }}"
+                    data-prompt="{{ q.prompt }}"
+                    data-answer="{{ q.answer }}"
+                    data-choices="{{ q.choices or '' }}"
+                    data-image-url="{{ q.image_url or '' }}"
+                    onclick="startEditQuestion(this)">Muokkaa</button>
+                <button type="button" class="btn" style="background:var(--duo-red); padding:6px 10px; font-size:12px;" onclick="deleteQuestion({{ q.id }})">Poista</button>
+            </div>
         </div>
     {% else %}
         <p>Ei tehtäviä vielä.</p>
@@ -112,6 +206,8 @@
 
 <script>
 let pickModeEnabled = true;
+let editingQuestionId = null;
+let generatedGeminiList = [];
 
 document.getElementById('q-image-url').addEventListener('input', function() {
     updatePreview(this.value.trim());
@@ -120,6 +216,173 @@ document.getElementById('q-image-url').addEventListener('input', function() {
 document.getElementById('q-answer').addEventListener('input', function() {
     renderBuilderMarkers();
 });
+
+function generateGeminiQuestions() {
+    const topic = document.getElementById('gemini-topic').value.trim();
+    const type = document.getElementById('gemini-type').value;
+    const rawCount = parseInt(document.getElementById('gemini-count').value || '5', 10);
+    const count = Math.max(1, Math.min(25, Number.isNaN(rawCount) ? 5 : rawCount));
+    const notes = document.getElementById('gemini-notes').value.trim();
+    const statusEl = document.getElementById('gemini-status');
+    const genBtn = document.getElementById('gemini-gen-btn');
+    const saveAllBtn = document.getElementById('gemini-save-all-btn');
+    const listEl = document.getElementById('gemini-preview-list');
+
+    if (!topic) {
+        alert('Syötä ensin aihe Gemini-generaattorille!');
+        return;
+    }
+
+    genBtn.disabled = true;
+    statusEl.style.color = 'var(--duo-blue)';
+    statusEl.textContent = `✨ Gemini luo ${count} tehtävää...`;
+    listEl.innerHTML = '';
+    saveAllBtn.style.display = 'none';
+
+    fetch('/api/generate_gemini_questions', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ topic, type, count, notes })
+    })
+    .then(res => res.json())
+    .then(data => {
+        genBtn.disabled = false;
+        if (!data.success || !Array.isArray(data.questions)) {
+            statusEl.style.color = 'var(--duo-red)';
+            statusEl.textContent = data.error || 'Generointi epäonnistui.';
+            return;
+        }
+        generatedGeminiList = data.questions;
+        statusEl.style.color = 'var(--duo-green-dark)';
+        statusEl.textContent = `✅ Luotiin ${generatedGeminiList.length} tehtävää (${data.model}).`;
+        saveAllBtn.style.display = 'inline-block';
+        renderGeminiPreview();
+    })
+    .catch(() => {
+        genBtn.disabled = false;
+        statusEl.style.color = 'var(--duo-red)';
+        statusEl.textContent = 'Verkkovirhe Gemini-kutsussa.';
+    });
+}
+
+function renderGeminiPreview() {
+    const listEl = document.getElementById('gemini-preview-list');
+    if (!generatedGeminiList.length) {
+        listEl.innerHTML = '';
+        return;
+    }
+
+    listEl.innerHTML = generatedGeminiList.map((q, idx) => `
+        <div style="border:1px solid var(--border-color); border-radius:12px; padding:10px 12px; margin-bottom:8px; background:var(--bg-color);">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+                <div>
+                    <strong>${idx + 1}. [${escapeHtml(q.type)}]</strong> ${escapeHtml(q.prompt)}<br>
+                    <span style="font-size:13px; opacity:0.85;">Vastaus: <strong>${escapeHtml(q.answer)}</strong></span>
+                    ${q.choices ? `<br><span style="font-size:12px; opacity:0.75;">Vaihtoehdot/muu: ${escapeHtml(q.choices)}</span>` : ''}
+                </div>
+                <div style="display:flex; gap:6px; flex-shrink:0;">
+                    <button type="button" class="btn" style="background:var(--duo-blue); padding:5px 10px; font-size:12px;" onclick="loadGeminiToForm(${idx})">Muokkaa lomakkeessa</button>
+                    <button type="button" class="btn" style="padding:5px 10px; font-size:12px;" onclick="saveSingleGeminiQuestion(${idx})">Tallenna</button>
+                </div>
+            </div>
+        </div>
+    `).join('');
+}
+
+function loadGeminiToForm(idx) {
+    const q = generatedGeminiList[idx];
+    if (!q) return;
+    cancelEditQuestion();
+    const targetLesson = document.getElementById('gemini-lesson-select').value;
+    if (targetLesson) document.getElementById('lesson-select').value = targetLesson;
+    document.getElementById('q-type').value = q.type || 'choice';
+    updateBuilderForm();
+    document.getElementById('q-prompt').value = q.prompt || '';
+    document.getElementById('q-answer').value = q.answer || '';
+    document.getElementById('q-choices').value = q.choices || '';
+    document.getElementById('question-form-card').scrollIntoView({ behavior: 'smooth' });
+}
+
+function saveSingleGeminiQuestion(idx) {
+    const q = generatedGeminiList[idx];
+    const lesson_id = document.getElementById('gemini-lesson-select').value;
+    if (!q || !lesson_id) return;
+
+    fetch('/api/add_question', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            lesson_id,
+            type: q.type,
+            prompt: q.prompt,
+            answer: q.answer,
+            choices: q.choices || '',
+            image_url: ''
+        })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) location.reload();
+        else alert(data.error || 'Tallennus epäonnistui.');
+    });
+}
+
+function saveAllGeminiQuestions() {
+    const lesson_id = document.getElementById('gemini-lesson-select').value;
+    if (!generatedGeminiList.length || !lesson_id) return;
+
+    Promise.all(
+        generatedGeminiList.map(q =>
+            fetch('/api/add_question', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    lesson_id,
+                    type: q.type,
+                    prompt: q.prompt,
+                    answer: q.answer,
+                    choices: q.choices || '',
+                    image_url: ''
+                })
+            }).then(res => res.json())
+        )
+    ).then(() => location.reload());
+}
+
+function startEditQuestion(btn) {
+    editingQuestionId = btn.dataset.id;
+    document.getElementById('q-form-heading').textContent = `4. Muokkaa tehtävää #${editingQuestionId}`;
+    document.getElementById('save-question-btn').textContent = 'Tallenna muutokset';
+    document.getElementById('cancel-edit-btn').style.display = 'inline-block';
+
+    if (btn.dataset.lessonId) {
+        document.getElementById('lesson-select').value = btn.dataset.lessonId;
+    }
+    document.getElementById('q-type').value = btn.dataset.type || 'choice';
+    updateBuilderForm();
+
+    document.getElementById('q-prompt').value = btn.dataset.prompt || '';
+    document.getElementById('q-answer').value = btn.dataset.answer || '';
+    document.getElementById('q-choices').value = btn.dataset.choices || '';
+    document.getElementById('q-image-url').value = btn.dataset.imageUrl || '';
+    updatePreview((btn.dataset.imageUrl || '').trim());
+
+    document.getElementById('question-form-card').scrollIntoView({ behavior: 'smooth' });
+}
+
+function cancelEditQuestion() {
+    editingQuestionId = null;
+    document.getElementById('q-form-heading').textContent = '4. Lisää Anatomiatehtävä';
+    document.getElementById('save-question-btn').textContent = 'Tallenna Tehtävä';
+    document.getElementById('cancel-edit-btn').style.display = 'none';
+
+    document.getElementById('q-prompt').value = '';
+    document.getElementById('q-answer').value = '';
+    document.getElementById('q-choices').value = '';
+    document.getElementById('q-image-url').value = '';
+    document.getElementById('q-image-file').value = '';
+    updatePreview('');
+}
 
 function togglePickMode() {
     pickModeEnabled = !pickModeEnabled;
@@ -306,6 +569,39 @@ function addSection() {
     }).then(() => location.reload());
 }
 
+function editSection(btn) {
+    const id = btn.dataset.id;
+    const currentTitle = btn.dataset.title || '';
+    const nextTitle = prompt('Syötä jakson uusi nimi:', currentTitle);
+    if (nextTitle === null) return;
+    const trimmed = nextTitle.trim();
+    if (!trimmed) {
+        alert('Jakson nimi ei voi olla tyhjä.');
+        return;
+    }
+
+    fetch('/api/update_section/' + id, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ title: trimmed })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) location.reload();
+        else alert(data.error || 'Nimen päivitys epäonnistui.');
+    });
+}
+
+function deleteSection(id, title) {
+    if (!confirm(`Poistetaanko jakso "${title}" ja kaikki sen osat, oppitunnit ja tehtävät?`)) return;
+    fetch('/api/delete_section/' + id, { method: 'DELETE' })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) location.reload();
+            else alert(data.error || 'Poisto epäonnistui.');
+        });
+}
+
 function addUnit() {
     const section_id = document.getElementById('sec-select').value;
     const title = document.getElementById('unit-title').value.trim();
@@ -316,6 +612,49 @@ function addUnit() {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ section_id, title, description })
     }).then(() => location.reload());
+}
+
+function editUnit(btn) {
+    const id = btn.dataset.id;
+    const sectionId = btn.dataset.sectionId;
+    const currentTitle = btn.dataset.title || '';
+    const currentDesc = btn.dataset.desc || '';
+
+    const nextTitle = prompt('Syötä osan uusi nimi:', currentTitle);
+    if (nextTitle === null) return;
+    const trimmedTitle = nextTitle.trim();
+    if (!trimmedTitle) {
+        alert('Osan nimi ei voi olla tyhjä.');
+        return;
+    }
+
+    const nextDesc = prompt('Syötä osan uusi kuvaus:', currentDesc);
+    if (nextDesc === null) return;
+
+    fetch('/api/update_unit/' + id, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            section_id: sectionId,
+            title: trimmedTitle,
+            description: nextDesc.trim()
+        })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) location.reload();
+        else alert(data.error || 'Osan päivitys epäonnistui.');
+    });
+}
+
+function deleteUnit(id, title) {
+    if (!confirm(`Poistetaanko osa "${title}" ja kaikki sen oppitunnit ja tehtävät?`)) return;
+    fetch('/api/delete_unit/' + id, { method: 'DELETE' })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) location.reload();
+            else alert(data.error || 'Poisto epäonnistui.');
+        });
 }
 
 function addLesson() {
@@ -329,7 +668,7 @@ function addLesson() {
     }).then(() => location.reload());
 }
 
-function addQuestion() {
+function saveQuestion() {
     const lesson_id = document.getElementById('lesson-select').value;
     const type = document.getElementById('q-type').value;
     const prompt = document.getElementById('q-prompt').value.trim();
@@ -344,11 +683,24 @@ function addQuestion() {
         return;
     }
 
-    fetch('/api/add_question', {
-        method: 'POST',
+    const url = editingQuestionId
+        ? `/api/update_question/${editingQuestionId}`
+        : '/api/add_question';
+    const method = editingQuestionId ? 'PUT' : 'POST';
+
+    fetch(url, {
+        method,
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ lesson_id, type, prompt, answer, choices, image_url })
-    }).then(() => location.reload());
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            location.reload();
+        } else {
+            alert(data.error || 'Tallennus epäonnistui.');
+        }
+    });
 }
 
 function deleteQuestion(id) {

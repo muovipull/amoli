@@ -9,33 +9,83 @@
 </div>
 
 <div class="card">
-    <h3>📊 XP-vertailukaavio</h3>
+    <h3>📊 Viikoittainen XP-kehitys</h3>
     <canvas id="xpChart"></canvas>
 </div>
 
 <script>
-const ctx = document.getElementById('xpChart').getContext('2d');
-new Chart(ctx, {
-    type: 'bar',
-    data: {
-        labels: ['Ma', 'Ti', 'Ke', 'To', 'Pe', 'La', 'Su'],
-        datasets: [
+(function() {
+    const canvas = document.getElementById('xpChart');
+    if (!canvas || typeof Chart === 'undefined') return;
+
+    function parseWeeklyHistory(rawStr) {
+        const defaults = [0, 0, 0, 0, 0, 0, 0];
+        if (!rawStr) return defaults;
+        const parsed = String(rawStr)
+            .split(',')
+            .map(v => parseInt(v.trim(), 10))
+            .filter(n => !Number.isNaN(n));
+
+        if (!parsed.length) return defaults;
+        const trimmed = parsed.slice(-7);
+        while (trimmed.length < 7) {
+            trimmed.unshift(0);
+        }
+        return trimmed;
+    }
+
+    const currentSeries = parseWeeklyHistory({{ (current_user.history_data or '')|tojson }});
+    const targetSeries = parseWeeklyHistory({{ (target_user.history_data or '')|tojson }});
+    const isOwnProfile = {{ 'true' if current_user.id == target_user.id else 'false' }};
+
+    const datasets = isOwnProfile
+        ? [
             {
-                label: '{{ current_user.username }} (Sinä)',
-                data: [{{ current_user.history_data }}],
-                backgroundColor: '#58cc02'
-            },
-            {
-                label: '{{ target_user.username }}',
-                data: [{{ target_user.history_data }}],
-                backgroundColor: '#1cb0f6'
+                label: {{ (current_user.username ~ ' (Sinä)')|tojson }},
+                data: currentSeries,
+                backgroundColor: '#58cc02',
+                borderRadius: 8
             }
         ]
-    },
-    options: {
-        responsive: true,
-        scales: { y: { beginAtZero: true } }
-    }
-});
+        : [
+            {
+                label: {{ (current_user.username ~ ' (Sinä)')|tojson }},
+                data: currentSeries,
+                backgroundColor: '#58cc02',
+                borderRadius: 8
+            },
+            {
+                label: {{ (target_user.username ~ '')|tojson }},
+                data: targetSeries,
+                backgroundColor: '#1cb0f6',
+                borderRadius: 8
+            }
+        ];
+
+    const ctx = canvas.getContext('2d');
+    new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: ['Ma', 'Ti', 'Ke', 'To', 'Pe', 'La', 'Su'],
+            datasets
+        },
+        options: {
+            responsive: true,
+            plugins: {
+                legend: {
+                    display: true
+                }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    ticks: {
+                        precision: 0
+                    }
+                }
+            }
+        }
+    });
+})();
 </script>
 {% endblock %}

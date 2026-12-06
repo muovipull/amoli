@@ -2,7 +2,27 @@
 {% block content %}
 <div class="card" style="text-align:center;">
     <h2>🔄 Kertausosio</h2>
+    <div id="practice-mascot-box" style="margin: 14px auto; max-width: 520px; text-align: left;"></div>
     <p>Kertauksessa saat satunnaisia anatomiatehtäviä kaikista oppitunneista!</p>
-    <button class="btn" onclick="startLesson('practice')">Aloita Kertaus</button>
+    <button class="btn" onclick="startPracticeWithMascot()">Aloita Kertaus</button>
 </div>
+
+<script>
+  const practiceMascot = window.ToothCharacter
+    ? window.ToothCharacter.mount("#practice-mascot-box", {
+        name: "Hammas-kamu",
+        greeting: "Valmiina kertaamaan anatomiaa? Paina Aloita Kertaus!"
+      })
+    : null;
+
+  function startPracticeWithMascot() {
+    if (practiceMascot) {
+      practiceMascot.triggerGesture("bounce");
+      practiceMascot.say("Kertaus käyntiin! Tsemppiä!", "excited", 1400);
+    }
+    if (typeof startLesson === "function") {
+      startLesson("practice");
+    }
+  }
+</script>
 {% endblock %}

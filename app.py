@@ -1,6 +1,9 @@
+import json
 import os
 import random
 import sqlite3
+import urllib.error
+import urllib.request
 import uuid
 from flask import (
     Flask, render_template, request, redirect,
@@ -21,7 +24,9 @@ ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'admin')
 UPLOAD_FOLDER = os.path.join(app.root_path, 'static', 'uploads')
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
 
-# Kevyt paikallinen GGUF-malli (esim. Qwen2.5-0.5B-Instruct Q4_K_M tai 1.5B Q4_K_M)
+GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '')
+GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-2.5-flash')
+
 LOCAL_AI_MODEL = os.environ.get('LOCAL_AI_MODEL', '')
 _local_llm = None
 
@@ -53,6 +58,7 @@ def get_db():
     if db is None:
         db = g._database = sqlite3.connect(DATABASE)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON;")
     return db
 
 
@@ -318,7 +324,8 @@ def builder():
         sections=[dict(s) for s in sections],
         units=[dict(u) for u in units],
         lessons=[dict(l) for l in lessons],
-        questions=[dict(q) for q in questions]
+        questions=[dict(q) for q in questions],
+        gemini_configured=bool(os.environ.get('GEMINI_API_KEY', GEMINI_API_KEY).strip())
     )
 
 
@@ -366,25 +373,137 @@ def friends():
 @app.route('/profile/<int:user_id>')
 @login_required
 def profile(user_id):
-    current_user = get_current_user()
+    session_user = get_current_user()
     db = get_db()
-    target_user = db.execute(
+
+    current_row = db.execute(
+        'SELECT id, username, xp, streak, gems, history_data FROM users WHERE id = ?',
+        (session_user['id'],)
+    ).fetchone()
+    target_row = db.execute(
         'SELECT id, username, xp, streak, gems, history_data FROM users WHERE id = ?',
         (user_id,)
     ).fetchone()
 
-    if not target_user:
+    if not target_row or not current_row:
         return redirect(url_for('index'))
 
     return render_template(
         'profile.html',
-        user=current_user,
-        target_user=dict(target_user),
-        current_user=current_user
+        user=dict(current_row),
+        target_user=dict(target_row),
+        current_user=dict(current_row)
     )
 
 
-# --- API ENDPOINTIT ---
+@app.route('/api/generate_gemini_questions', methods=['POST'])
+@login_required
+def generate_gemini_questions():
+    if not session.get('is_admin'):
+        return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
+
+    api_key = os.environ.get('GEMINI_API_KEY', GEMINI_API_KEY).strip()
+    if not api_key:
+        return jsonify({
+            'success': False,
+            'error': 'GEMINI_API_KEY puuttuu. Aseta ympäristömuuttuja GEMINI_API_KEY ennen generointia.'
+        }), 400
+
+    data = request.json or {}
+    topic = (data.get('topic') or '').strip()
+    q_type = (data.get('type') or 'choice').strip()
+    count = max(1, min(25, int(data.get('count') or 5)))
+    notes = (data.get('notes') or '').strip()
+
+    if not topic:
+        return jsonify({'success': False, 'error': 'Syötä aihe (esim. Sydämen läpät ja lokerot).'}), 400
+
+    allowed_types = {'choice', 'truefalse', 'matching', 'wordbank', 'input'}
+    if q_type not in allowed_types:
+        q_type = 'choice'
+
+    system_instruction = (
+        "Olet anatomian opettaja ja tehtäväsuunnittelija. Luo tehtäviä suomeksi. "
+        "Palauta VAIN validia JSON-arrayta ilman markdown-koodilohkoja tai lisätekstiä. "
+        "Jokaisen alkion avaimet ovat: type, prompt, answer, choices. "
+        "Säännöt tehtävätyypeittäin:\n"
+        "- choice: type='choice', prompt=kysymys, answer=oikea vastaus, choices=3 väärää vaihtoehtoa pilkulla erotettuna (esim. 'A,B,C').\n"
+        "- truefalse: type='truefalse', prompt=väittämä, answer='Totta' tai 'Epätosi', choices=''.\n"
+        "- matching: type='matching', prompt=ohje, answer='Termi1=Selitys1, Termi2=Selitys2, Termi3=Selitys3', choices=''.\n"
+        "- wordbank: type='wordbank', prompt=ohje, answer=kokonainen suomenkielinen lause, choices=2-3 harhautussanaa pilkulla erotettuna.\n"
+        "- input: type='input', prompt=kysymys, answer=lyhyt täsmällinen vastaus, choices=''."
+    )
+
+    user_prompt = (
+        f"Luo tarkalleen {count} erilaista tyyppiä '{q_type}' olevaa anatomiatehtävää aiheesta: {topic}.\n"
+        f"Varmista, että kaikki {count} tehtävää ovat sisällöltään vaihtelevia ilman toistoa.\n"
+        f"Lisäohjeet: {notes if notes else 'Selkeä opiskelutaso, sisällytä tarvittaessa latinankielinen termi.'}"
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={api_key}"
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_instruction}]},
+        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        "generationConfig": {
+            "temperature": 0.6,
+            "maxOutputTokens": 4096,
+            "responseMimeType": "application/json"
+        }
+    }
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode('utf-8'),
+        headers={'Content-Type': 'application/json'},
+        method='POST'
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            body = json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        err_msg = e.read().decode('utf-8', errors='ignore')
+        return jsonify({'success': False, 'error': f'Gemini API -virhe ({e.code}): {err_msg[:200]}'}), 502
+    except Exception as e:
+        return jsonify({'success': False, 'error': f'Yhteysvirhe Gemini API:hin: {e}'}), 502
+
+    try:
+        raw_text = body['candidates'][0]['content']['parts'][0]['text'].strip()
+        if raw_text.startswith('```'):
+            raw_text = raw_text.strip('`')
+            if raw_text.lower().startswith('json'):
+                raw_text = raw_text[4:].strip()
+        parsed = json.loads(raw_text)
+        if not isinstance(parsed, list):
+            return jsonify({'success': False, 'error': 'Gemini palautti odottamattoman muodon.'}), 500
+    except Exception:
+        return jsonify({'success': False, 'error': 'Gemini-vastauksen JSON-jäsennys epäonnistui.'}), 500
+
+    cleaned = []
+    for item in parsed[:count]:
+        if not isinstance(item, dict):
+            continue
+        prompt = str(item.get('prompt') or '').strip()
+        answer = str(item.get('answer') or '').strip()
+        choices = str(item.get('choices') or '').strip()
+        item_type = str(item.get('type') or q_type).strip()
+        if item_type not in allowed_types:
+            item_type = q_type
+        if item_type == 'truefalse' and answer not in ('Totta', 'Epätosi'):
+            answer = 'Totta' if 'totta' in answer.lower() else 'Epätosi'
+        if prompt and answer:
+            cleaned.append({
+                'type': item_type,
+                'prompt': prompt,
+                'answer': answer,
+                'choices': choices
+            })
+
+    if not cleaned:
+        return jsonify({'success': False, 'error': 'Kelvollisia tehtäviä ei saatu luotua.'}), 500
+
+    return jsonify({'success': True, 'questions': cleaned, 'model': GEMINI_MODEL})
+
 
 @app.route('/api/upload_image', methods=['POST'])
 @login_required
@@ -426,6 +545,35 @@ def add_section():
     return jsonify({'success': True})
 
 
+@app.route('/api/update_section/<int:section_id>', methods=['PUT', 'POST'])
+@login_required
+def update_section(section_id):
+    if not session.get('is_admin'):
+        return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
+    title = ((request.json or {}).get('title') or '').strip()
+    if not title:
+        return jsonify({'success': False, 'error': 'Otsikko puuttuu'}), 400
+    db = get_db()
+    cur = db.execute('UPDATE sections SET title = ? WHERE id = ?', (title, section_id))
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify({'success': False, 'error': 'Jaksoa ei löytynyt'}), 404
+    return jsonify({'success': True})
+
+
+@app.route('/api/delete_section/<int:section_id>', methods=['DELETE'])
+@login_required
+def delete_section(section_id):
+    if not session.get('is_admin'):
+        return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
+    db = get_db()
+    cur = db.execute('DELETE FROM sections WHERE id = ?', (section_id,))
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify({'success': False, 'error': 'Jaksoa ei löytynyt'}), 404
+    return jsonify({'success': True})
+
+
 @app.route('/api/add_unit', methods=['POST'])
 @login_required
 def add_unit():
@@ -443,6 +591,47 @@ def add_unit():
         (section_id, title, desc)
     )
     db.commit()
+    return jsonify({'success': True})
+
+
+@app.route('/api/update_unit/<int:unit_id>', methods=['PUT', 'POST'])
+@login_required
+def update_unit(unit_id):
+    if not session.get('is_admin'):
+        return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
+    data = request.json or {}
+    section_id = data.get('section_id')
+    title = (data.get('title') or '').strip()
+    desc = (data.get('description') or '').strip()
+    if not title:
+        return jsonify({'success': False, 'error': 'Osan nimi puuttuu'}), 400
+    db = get_db()
+    if section_id:
+        cur = db.execute(
+            'UPDATE units SET section_id = ?, title = ?, description = ? WHERE id = ?',
+            (section_id, title, desc, unit_id)
+        )
+    else:
+        cur = db.execute(
+            'UPDATE units SET title = ?, description = ? WHERE id = ?',
+            (title, desc, unit_id)
+        )
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify({'success': False, 'error': 'Osaa ei löytynyt'}), 404
+    return jsonify({'success': True})
+
+
+@app.route('/api/delete_unit/<int:unit_id>', methods=['DELETE'])
+@login_required
+def delete_unit(unit_id):
+    if not session.get('is_admin'):
+        return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
+    db = get_db()
+    cur = db.execute('DELETE FROM units WHERE id = ?', (unit_id,))
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify({'success': False, 'error': 'Osaa ei löytynyt'}), 404
     return jsonify({'success': True})
 
 
@@ -485,6 +674,37 @@ def add_question():
         VALUES (?, ?, ?, ?, ?, ?)
     ''', (lesson_id, q_type, prompt, answer, choices, image_url))
     db.commit()
+    return jsonify({'success': True})
+
+
+@app.route('/api/update_question/<int:question_id>', methods=['PUT', 'POST'])
+@login_required
+def update_question(question_id):
+    if not session.get('is_admin'):
+        return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
+    data = request.json or {}
+    lesson_id = data.get('lesson_id')
+    q_type = (data.get('type') or 'choice').strip()
+    prompt = (data.get('prompt') or '').strip()
+    answer = (data.get('answer') or '').strip()
+    choices = (data.get('choices') or '').strip()
+    image_url = (data.get('image_url') or '').strip()
+
+    if not lesson_id or not prompt or not answer:
+        return jsonify({'success': False, 'error': 'Täytä kysymys ja vastaus'}), 400
+
+    db = get_db()
+    ensure_schema_updates(db)
+    cur = db.execute('''
+        UPDATE questions
+        SET lesson_id = ?, type = ?, prompt = ?, answer = ?, choices = ?, image_url = ?
+        WHERE id = ?
+    ''', (lesson_id, q_type, prompt, answer, choices, image_url, question_id))
+    db.commit()
+
+    if cur.rowcount == 0:
+        return jsonify({'success': False, 'error': 'Tehtävää ei löytynyt'}), 404
+
     return jsonify({'success': True})
 
 
@@ -554,7 +774,6 @@ def ai_hint():
         except Exception:
             pass
 
-    # Kevyt paikallinen varavinkki ilman mallitiedostoa
     first_letter = answer_hint[:1].upper() if answer_hint else "?"
     fallback = (
         f"Muistivinkki: pohdi rakenteen sijaintia kehossa ja sen päätehtävää. "

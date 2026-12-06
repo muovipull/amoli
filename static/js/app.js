@@ -14,6 +14,10 @@ let imageLabels = [];
 let activeLabelIndex = 0;
 let labeledCoords = {};
 
+function mascot() {
+    return window.toothModalMascot || null;
+}
+
 function toggleTheme() {
     const html = document.documentElement;
     const isDark = html.classList.toggle('dark-theme');
@@ -29,10 +33,13 @@ function startLesson(target) {
         ? '/api/get_random_questions'
         : `/api/get_lesson_questions/${target}`;
 
+    if (mascot()) mascot().say("Haetaan tehtäviä...", "thinking", 1000);
+
     fetch(url)
         .then(res => res.json())
         .then(data => {
             if (!Array.isArray(data) || data.length === 0) {
+                if (mascot()) mascot().say("Täällä ei ole vielä tehtäviä!", "surprised", 1500);
                 alert('Tässä oppitunnissa ei ole vielä tehtäviä. Lisää tehtäviä Tehtävätehtaassa!');
                 return;
             }
@@ -41,6 +48,10 @@ function startLesson(target) {
             correctCount = 0;
             hearts = 5;
             document.getElementById('lesson-modal').classList.remove('hidden');
+            if (mascot()) {
+                mascot().triggerGesture("bounce");
+                mascot().say("Oppitunti alkaa! Tsemppiä!", "excited", 1300);
+            }
             renderQuestion();
         });
 }
@@ -77,6 +88,10 @@ function renderQuestion() {
 
     const q = currentQuestions[currentIndex];
     const progressPct = Math.round(((currentIndex) / currentQuestions.length) * 100);
+
+    if (mascot() && currentIndex > 0) {
+        mascot().say(`Tehtävä ${currentIndex + 1} / ${currentQuestions.length}!`, "thinking", 1100);
+    }
 
     let html = `
         <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
@@ -194,6 +209,7 @@ function requestAiHint() {
     if (!box) return;
     box.style.display = 'block';
     box.textContent = '🤖 Paikallinen AI miettii vinkkiä...';
+    if (mascot()) mascot().say("Mietitäänpä vinkkiä...", "thinking", 1100);
 
     fetch('/api/ai_hint', {
         method: 'POST',
@@ -206,7 +222,12 @@ function requestAiHint() {
     })
     .then(res => res.json())
     .then(data => {
-        box.textContent = `🤖 ${data.hint || 'Ei vinkkiä saatavilla.'}`;
+        const hintText = data.hint || 'Ei vinkkiä saatavilla.';
+        box.textContent = `🤖 ${hintText}`;
+        if (mascot()) {
+            mascot().triggerGesture("nod");
+            mascot().say(hintText, "thinking", 2200);
+        }
     });
 }
 
@@ -226,6 +247,7 @@ function handleHotspotClick(e) {
     if (status) {
         status.textContent = `Valittu kohta: ${xPct.toFixed(1)}%, ${yPct.toFixed(1)}%`;
     }
+    if (mascot()) mascot().say("Kohta merkitty!", "happy", 900);
 }
 
 function renderLabelChips() {
@@ -263,6 +285,7 @@ function handleLabelImageClick(e) {
         activeLabelIndex++;
     }
     renderLabelChips();
+    if (mascot()) mascot().say(`Merkitty: ${targetLabel.name}`, "happy", 900);
 }
 
 function selectMatchSide(side, btn, val) {
@@ -287,9 +310,11 @@ function selectMatchSide(side, btn, val) {
             selectedLeft.btn.style.opacity = '0.55';
             selectedRight.btn.style.opacity = '0.55';
             matchedKeys.add(selectedLeft.val);
+            if (mascot()) mascot().say("Pari löytyi!", "excited", 900);
         } else {
             selectedLeft.btn.classList.remove('selected');
             selectedRight.btn.classList.remove('selected');
+            if (mascot()) mascot().say("Ei ihan pari — kokeile toista!", "oops", 1000);
         }
         selectedLeft = null;
         selectedRight = null;
@@ -326,6 +351,7 @@ function selectChoice(btn, value) {
     document.querySelectorAll('.choice-btn').forEach(b => b.classList.remove('selected'));
     btn.classList.add('selected');
     selectedChoice = value;
+    if (mascot()) mascot().say(`Valitsit: ${value}`, "thinking", 850);
 }
 
 function normalizeText(str) {
@@ -366,6 +392,7 @@ function checkAnswer() {
 
     if (isCorrect) {
         correctCount++;
+        if (mascot()) mascot().reactToAnswer(true, "Mahtavaa! Juuri näin!");
         fbArea.innerHTML = `
             <div class="feedback-correct">
                 <strong>✅ Oikein!</strong>
@@ -374,6 +401,7 @@ function checkAnswer() {
         `;
     } else {
         hearts = Math.max(0, hearts - 1);
+        if (mascot()) mascot().reactToAnswer(false, "Ei aivan vielä — katsotaan oikea vastaus!");
         fbArea.innerHTML = `
             <div class="feedback-wrong">
                 <strong>❌ Ei aivan oikein.</strong> Oikea vastaus: <strong>${escapeHtml(q.answer)}</strong>
@@ -394,6 +422,10 @@ function nextQuestion() {
 
 function finishLesson() {
     const xpEarned = Math.max(10, correctCount * 10);
+    if (mascot()) {
+        mascot().triggerGesture("bounce");
+        mascot().say(`Hienoa työtä! Sait +${xpEarned} XP!`, "excited", 2200);
+    }
     fetch('/api/complete_lesson', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
