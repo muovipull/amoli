@@ -14,15 +14,14 @@
     </script>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="[https://cdn.jsdelivr.net/npm/chart.js](https://cdn.jsdelivr.net/npm/chart.js)"></script>
 </head>
 <body>
     {% if session.user_id %}
     <div class="top-bar">
-        <div class="stat-item">🔥 {{ user.streak if user else 1 }}</div>
-        <div class="stat-item">⚡ {{ user.xp if user else 0 }} XP</div>
-        <div class="stat-item">💎 {{ user.gems if user else 100 }}</div>
-        <button id="theme-toggle" class="theme-toggle-btn" onclick="toggleTheme()">🌙</button>
+        <div class="stat-item" title="Kokemuspisteet">⚡ <span id="top-xp">{{ user.xp if user else 0 }}</span> XP</div>
+        <div class="stat-item" title="Timantit">💎 <span id="top-gems">{{ user.gems if user else 100 }}</span></div>
+        <button id="theme-toggle" class="theme-toggle-btn" onclick="toggleTheme()" title="Vaihda teemaa">🌙</button>
     </div>
     {% endif %}
 

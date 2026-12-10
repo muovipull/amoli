@@ -459,3 +459,39 @@ function escapeHtml(str) {
 function escapeJs(str) {
     return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
+function updateTopBarStats(stats) {
+    if (!stats) return;
+    const xpEl = document.getElementById('top-xp');
+    const gemsEl = document.getElementById('top-gems');
+
+    if (xpEl && typeof stats.xp !== 'undefined') xpEl.textContent = stats.xp;
+    if (gemsEl && typeof stats.gems !== 'undefined') gemsEl.textContent = stats.gems;
+}
+
+function finishLesson() {
+    const xpEarned = Math.max(10, correctCount * 10);
+    if (mascot()) {
+        mascot().triggerGesture("bounce");
+        mascot().say(`Hienoa työtä! Sait +${xpEarned} XP!`, "excited", 2200);
+    }
+    fetch('/api/complete_lesson', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ xp: xpEarned })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data && data.success) {
+            updateTopBarStats(data);
+        }
+        document.getElementById('question-area').innerHTML = `
+            <div class="card" style="text-align:center;">
+                <h2>🎉 Oppitunti suoritettu!</h2>
+                <p>Oikein: <strong>${correctCount} / ${currentQuestions.length}</strong> | ❤️ ${hearts}</p>
+                <p>Ansaitsit <strong>+${xpEarned} XP</strong> ja <strong>+${(data && data.gems_gained) || 5} 💎</strong>!</p>
+                <button class="btn" onclick="closeAndReload()">Palaa polulle</button>
+            </div>
+        `;
+        document.getElementById('feedback-area').innerHTML = '';
+    });
+}

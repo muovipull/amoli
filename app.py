@@ -1,3 +1,4 @@
+from datetime import date, datetime, timedelta
 import json
 import os
 import random
@@ -19,13 +20,15 @@ except ImportError:
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'anatomia_super_secret_key_change_in_production')
+app.permanent_session_lifetime = timedelta(days=30)
+
 DATABASE = 'data.db'
 ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'admin')
 UPLOAD_FOLDER = os.path.join(app.root_path, 'static', 'uploads')
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
 
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '')
-GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-2.5-flash')
+GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite')
 
 LOCAL_AI_MODEL = os.environ.get('LOCAL_AI_MODEL', '')
 _local_llm = None
@@ -70,16 +73,43 @@ def close_connection(exception):
 
 
 def ensure_schema_updates(db):
-    cols = [row['name'] for row in db.execute("PRAGMA table_info(questions);").fetchall()]
-    if 'image_url' not in cols:
+    q_cols = [row['name'] for row in db.execute("PRAGMA table_info(questions);").fetchall()]
+    if 'image_url' not in q_cols:
         db.execute("ALTER TABLE questions ADD COLUMN image_url TEXT DEFAULT '';")
-        db.commit()
+
+    u_cols = [row['name'] for row in db.execute("PRAGMA table_info(users);").fetchall()]
+    if 'last_active_date' not in u_cols:
+        today_str = date.today().isoformat()
+        db.execute("ALTER TABLE users ADD COLUMN last_active_date TEXT DEFAULT '';")
+        db.execute(
+            "UPDATE users SET last_active_date = ? WHERE last_active_date = '' OR last_active_date IS NULL;",
+            (today_str,)
+        )
+
+    db.execute('''
+        CREATE TABLE IF NOT EXISTS lesson_questions (
+            lesson_id INTEGER NOT NULL,
+            question_id INTEGER NOT NULL,
+            PRIMARY KEY (lesson_id, question_id),
+            FOREIGN KEY (lesson_id) REFERENCES lessons (id) ON DELETE CASCADE,
+            FOREIGN KEY (question_id) REFERENCES questions (id) ON DELETE CASCADE
+        );
+    ''')
+
+    if 'lesson_id' in q_cols:
+        db.execute('''
+            INSERT OR IGNORE INTO lesson_questions (lesson_id, question_id)
+            SELECT lesson_id, id FROM questions WHERE lesson_id IS NOT NULL;
+        ''')
+
+    db.commit()
 
 
 def get_current_user():
     if 'user_id' not in session:
         return None
     db = get_db()
+    ensure_schema_updates(db)
     user = db.execute('SELECT * FROM users WHERE id = ?', (session['user_id'],)).fetchone()
     return dict(user) if user else None
 
@@ -87,7 +117,9 @@ def get_current_user():
 def init_db():
     with app.app_context():
         db = get_db()
-        db.executescript('''
+        today_str = date.today().isoformat()
+        db.executescript(f'''
+            DROP TABLE IF EXISTS lesson_questions;
             DROP TABLE IF EXISTS follows;
             DROP TABLE IF EXISTS questions;
             DROP TABLE IF EXISTS lessons;
@@ -102,6 +134,7 @@ def init_db():
                 xp INTEGER DEFAULT 0,
                 streak INTEGER DEFAULT 1,
                 gems INTEGER DEFAULT 100,
+                last_active_date TEXT DEFAULT '{today_str}',
                 history_data TEXT DEFAULT '10,20,15,30,25,50,20'
             );
 
@@ -130,13 +163,21 @@ def init_db():
 
             CREATE TABLE questions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                lesson_id INTEGER NOT NULL,
+                lesson_id INTEGER,
                 type TEXT NOT NULL,
                 prompt TEXT NOT NULL,
                 answer TEXT NOT NULL,
                 choices TEXT,
                 image_url TEXT DEFAULT '',
-                FOREIGN KEY (lesson_id) REFERENCES lessons (id) ON DELETE CASCADE
+                FOREIGN KEY (lesson_id) REFERENCES lessons (id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE lesson_questions (
+                lesson_id INTEGER NOT NULL,
+                question_id INTEGER NOT NULL,
+                PRIMARY KEY (lesson_id, question_id),
+                FOREIGN KEY (lesson_id) REFERENCES lessons (id) ON DELETE CASCADE,
+                FOREIGN KEY (question_id) REFERENCES questions (id) ON DELETE CASCADE
             );
 
             CREATE TABLE follows (
@@ -182,6 +223,9 @@ def init_db():
 
             INSERT INTO questions (lesson_id, type, prompt, answer, choices, image_url)
             VALUES (2, 'input', 'Mikä on kehon suurin valtimo?', 'Aortta', '', '');
+
+            INSERT INTO lesson_questions (lesson_id, question_id)
+            SELECT lesson_id, id FROM questions WHERE lesson_id IS NOT NULL;
         ''')
         db.commit()
 
@@ -194,9 +238,56 @@ def login_required(f):
         if not user:
             session.clear()
             return redirect(url_for('login'))
+        session.modified = True
         return f(*args, **kwargs)
     decorated_function.__name__ = f.__name__
     return decorated_function
+
+
+def normalize_lesson_ids(raw_lesson_ids, fallback_lesson_id=None):
+    ids = []
+    if isinstance(raw_lesson_ids, (list, tuple)):
+        for val in raw_lesson_ids:
+            try:
+                num = int(val)
+                if num > 0 and num not in ids:
+                    ids.append(num)
+            except (TypeError, ValueError):
+                continue
+    elif raw_lesson_ids not in (None, ''):
+        try:
+            num = int(raw_lesson_ids)
+            if num > 0:
+                ids.append(num)
+        except (TypeError, ValueError):
+            pass
+
+    if not ids and fallback_lesson_id not in (None, ''):
+        try:
+            num = int(fallback_lesson_id)
+            if num > 0:
+                ids.append(num)
+        except (TypeError, ValueError):
+            pass
+
+    return ids
+
+
+def get_question_lesson_map(db):
+    rows = db.execute('''
+        SELECT lq.question_id, lq.lesson_id, l.title AS lesson_title
+        FROM lesson_questions lq
+        JOIN lessons l ON lq.lesson_id = l.id
+        ORDER BY l.sort_order ASC, l.id ASC
+    ''').fetchall()
+    mapping = {}
+    for r in rows:
+        qid = r['question_id']
+        if qid not in mapping:
+            mapping[qid] = {'lesson_ids': [], 'lesson_titles': []}
+        mapping[qid]['lesson_ids'].append(r['lesson_id'])
+        mapping[qid]['lesson_titles'].append(r['lesson_title'])
+    return mapping
 
 
 @app.route('/register', methods=['GET', 'POST'])
@@ -208,11 +299,13 @@ def register():
             return render_template('register.html', error="Täytä sekä käyttäjänimi että salasana.")
 
         db = get_db()
+        ensure_schema_updates(db)
         hashed = generate_password_hash(password)
+        today_str = date.today().isoformat()
         try:
             db.execute(
-                'INSERT INTO users (username, password_hash) VALUES (?, ?)',
-                (username, hashed)
+                'INSERT INTO users (username, password_hash, last_active_date) VALUES (?, ?, ?)',
+                (username, hashed, today_str)
             )
             db.commit()
             return redirect(url_for('login'))
@@ -227,14 +320,22 @@ def login():
     if request.method == 'POST':
         username = request.form['username'].strip()
         password = request.form['password']
+        remember = request.form.get('remember', '1') == '1'
+
         db = get_db()
+        ensure_schema_updates(db)
         user = db.execute('SELECT * FROM users WHERE username = ?', (username,)).fetchone()
 
         if user and check_password_hash(user['password_hash'], password):
+            session.clear()
             session['user_id'] = user['id']
             session['username'] = user['username']
+            session.permanent = remember
             return redirect(url_for('index'))
         return render_template('login.html', error="Virheellinen käyttäjänimi tai salasana.")
+
+    if 'user_id' in session and get_current_user():
+        return redirect(url_for('index'))
 
     return render_template('login.html')
 
@@ -312,19 +413,47 @@ def builder():
         ORDER BY l.sort_order ASC, l.id ASC
     ''').fetchall()
     questions = db.execute('''
-        SELECT q.*, l.title AS lesson_title
+        SELECT q.*
         FROM questions q
-        JOIN lessons l ON q.lesson_id = l.id
         ORDER BY q.id DESC
     ''').fetchall()
+
+    q_map = get_question_lesson_map(db)
+    questions_enriched = []
+    lesson_questions_map = {l['id']: [] for l in lessons}
+
+    for q in questions:
+        q_dict = dict(q)
+        info = q_map.get(q['id'], {'lesson_ids': [], 'lesson_titles': []})
+        if not info['lesson_ids'] and q['lesson_id']:
+            info['lesson_ids'] = [q['lesson_id']]
+        q_dict['lesson_ids'] = info['lesson_ids']
+        q_dict['lesson_titles'] = info['lesson_titles']
+        q_dict['lesson_titles_str'] = ', '.join(info['lesson_titles']) if info['lesson_titles'] else 'Ei liitetty oppituntiin'
+        questions_enriched.append(q_dict)
+
+        for lid in info['lesson_ids']:
+            if lid in lesson_questions_map:
+                lesson_questions_map[lid].append({
+                    'id': q['id'],
+                    'type': q['type'],
+                    'prompt': q['prompt'],
+                    'answer': q['answer']
+                })
+
+    lessons_enriched = []
+    for l in lessons:
+        l_dict = dict(l)
+        l_dict['assigned_questions'] = lesson_questions_map.get(l['id'], [])
+        lessons_enriched.append(l_dict)
 
     return render_template(
         'builder.html',
         user=user,
         sections=[dict(s) for s in sections],
         units=[dict(u) for u in units],
-        lessons=[dict(l) for l in lessons],
-        questions=[dict(q) for q in questions],
+        lessons=lessons_enriched,
+        questions=questions_enriched,
         gemini_configured=bool(os.environ.get('GEMINI_API_KEY', GEMINI_API_KEY).strip())
     )
 
@@ -351,7 +480,7 @@ def friends():
     current_id = user['id']
 
     following = db.execute('''
-        SELECT u.id, u.username, u.xp, u.streak
+        SELECT u.id, u.username, u.xp
         FROM follows f
         JOIN users u ON f.followed_id = u.id
         WHERE f.follower_id = ?
@@ -377,11 +506,11 @@ def profile(user_id):
     db = get_db()
 
     current_row = db.execute(
-        'SELECT id, username, xp, streak, gems, history_data FROM users WHERE id = ?',
+        'SELECT id, username, xp, gems, history_data FROM users WHERE id = ?',
         (session_user['id'],)
     ).fetchone()
     target_row = db.execute(
-        'SELECT id, username, xp, streak, gems, history_data FROM users WHERE id = ?',
+        'SELECT id, username, xp, gems, history_data FROM users WHERE id = ?',
         (user_id,)
     ).fetchone()
 
@@ -403,6 +532,7 @@ def generate_gemini_questions():
         return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
 
     api_key = os.environ.get('GEMINI_API_KEY', GEMINI_API_KEY).strip()
+    active_model = os.environ.get('GEMINI_MODEL', GEMINI_MODEL).strip() or 'gemini-3.5-flash-lite'
     if not api_key:
         return jsonify({
             'success': False,
@@ -440,7 +570,7 @@ def generate_gemini_questions():
         f"Lisäohjeet: {notes if notes else 'Selkeä opiskelutaso, sisällytä tarvittaessa latinankielinen termi.'}"
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{active_model}:generateContent?key={api_key}"
     payload = {
         "systemInstruction": {"parts": [{"text": system_instruction}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -502,7 +632,7 @@ def generate_gemini_questions():
     if not cleaned:
         return jsonify({'success': False, 'error': 'Kelvollisia tehtäviä ei saatu luotua.'}), 500
 
-    return jsonify({'success': True, 'questions': cleaned, 'model': GEMINI_MODEL})
+    return jsonify({'success': True, 'questions': cleaned, 'model': active_model})
 
 
 @app.route('/api/upload_image', methods=['POST'])
@@ -651,30 +781,124 @@ def add_lesson():
     return jsonify({'success': True})
 
 
+@app.route('/api/update_lesson/<int:lesson_id>', methods=['PUT', 'POST'])
+@login_required
+def update_lesson(lesson_id):
+    if not session.get('is_admin'):
+        return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
+    data = request.json or {}
+    title = (data.get('title') or '').strip()
+    unit_id = data.get('unit_id')
+    question_ids_provided = 'question_ids' in data
+    question_ids = normalize_lesson_ids(data.get('question_ids') or [])
+
+    if not title:
+        return jsonify({'success': False, 'error': 'Oppitunnin nimi puuttuu'}), 400
+
+    db = get_db()
+    ensure_schema_updates(db)
+
+    if unit_id:
+        cur = db.execute(
+            'UPDATE lessons SET title = ?, unit_id = ? WHERE id = ?',
+            (title, unit_id, lesson_id)
+        )
+    else:
+        cur = db.execute(
+            'UPDATE lessons SET title = ? WHERE id = ?',
+            (title, lesson_id)
+        )
+
+    if cur.rowcount == 0:
+        return jsonify({'success': False, 'error': 'Oppituntia ei löytynyt'}), 404
+
+    if question_ids_provided:
+        db.execute('DELETE FROM lesson_questions WHERE lesson_id = ?', (lesson_id,))
+        for qid in question_ids:
+            q_exists = db.execute('SELECT 1 FROM questions WHERE id = ?', (qid,)).fetchone()
+            if q_exists:
+                db.execute(
+                    'INSERT OR IGNORE INTO lesson_questions (lesson_id, question_id) VALUES (?, ?)',
+                    (lesson_id, qid)
+                )
+
+    db.commit()
+    return jsonify({'success': True})
+
+
+@app.route('/api/delete_lesson/<int:lesson_id>', methods=['DELETE'])
+@login_required
+def delete_lesson(lesson_id):
+    if not session.get('is_admin'):
+        return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
+    db = get_db()
+    ensure_schema_updates(db)
+    cur = db.execute('DELETE FROM lessons WHERE id = ?', (lesson_id,))
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify({'success': False, 'error': 'Oppituntia ei löytynyt'}), 404
+    return jsonify({'success': True})
+
+
+@app.route('/api/set_lesson_questions/<int:lesson_id>', methods=['PUT', 'POST'])
+@login_required
+def set_lesson_questions(lesson_id):
+    if not session.get('is_admin'):
+        return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
+    data = request.json or {}
+    question_ids = normalize_lesson_ids(data.get('question_ids') or [])
+
+    db = get_db()
+    ensure_schema_updates(db)
+    lesson_row = db.execute('SELECT id FROM lessons WHERE id = ?', (lesson_id,)).fetchone()
+    if not lesson_row:
+        return jsonify({'success': False, 'error': 'Oppituntia ei löytynyt'}), 404
+
+    db.execute('DELETE FROM lesson_questions WHERE lesson_id = ?', (lesson_id,))
+    for qid in question_ids:
+        if db.execute('SELECT 1 FROM questions WHERE id = ?', (qid,)).fetchone():
+            db.execute(
+                'INSERT OR IGNORE INTO lesson_questions (lesson_id, question_id) VALUES (?, ?)',
+                (lesson_id, qid)
+            )
+    db.commit()
+    return jsonify({'success': True})
+
+
 @app.route('/api/add_question', methods=['POST'])
 @login_required
 def add_question():
     if not session.get('is_admin'):
         return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
     data = request.json or {}
-    lesson_id = data.get('lesson_id')
+    lesson_ids = normalize_lesson_ids(data.get('lesson_ids'), data.get('lesson_id'))
     q_type = (data.get('type') or 'choice').strip()
     prompt = (data.get('prompt') or '').strip()
     answer = (data.get('answer') or '').strip()
     choices = (data.get('choices') or '').strip()
     image_url = (data.get('image_url') or '').strip()
 
-    if not lesson_id or not prompt or not answer:
-        return jsonify({'success': False, 'error': 'Täytä kysymys ja vastaus'}), 400
+    if not lesson_ids or not prompt or not answer:
+        return jsonify({'success': False, 'error': 'Valitse vähintään yksi oppitunti sekä täytä kysymys ja vastaus'}), 400
 
     db = get_db()
     ensure_schema_updates(db)
-    db.execute('''
+    primary_lesson_id = lesson_ids[0]
+    cur = db.execute('''
         INSERT INTO questions (lesson_id, type, prompt, answer, choices, image_url)
         VALUES (?, ?, ?, ?, ?, ?)
-    ''', (lesson_id, q_type, prompt, answer, choices, image_url))
+    ''', (primary_lesson_id, q_type, prompt, answer, choices, image_url))
+    question_id = cur.lastrowid
+
+    for lid in lesson_ids:
+        if db.execute('SELECT 1 FROM lessons WHERE id = ?', (lid,)).fetchone():
+            db.execute(
+                'INSERT OR IGNORE INTO lesson_questions (lesson_id, question_id) VALUES (?, ?)',
+                (lid, question_id)
+            )
+
     db.commit()
-    return jsonify({'success': True})
+    return jsonify({'success': True, 'question_id': question_id})
 
 
 @app.route('/api/update_question/<int:question_id>', methods=['PUT', 'POST'])
@@ -683,28 +907,37 @@ def update_question(question_id):
     if not session.get('is_admin'):
         return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
     data = request.json or {}
-    lesson_id = data.get('lesson_id')
+    lesson_ids = normalize_lesson_ids(data.get('lesson_ids'), data.get('lesson_id'))
     q_type = (data.get('type') or 'choice').strip()
     prompt = (data.get('prompt') or '').strip()
     answer = (data.get('answer') or '').strip()
     choices = (data.get('choices') or '').strip()
     image_url = (data.get('image_url') or '').strip()
 
-    if not lesson_id or not prompt or not answer:
-        return jsonify({'success': False, 'error': 'Täytä kysymys ja vastaus'}), 400
+    if not lesson_ids or not prompt or not answer:
+        return jsonify({'success': False, 'error': 'Valitse vähintään yksi oppitunti sekä täytä kysymys ja vastaus'}), 400
 
     db = get_db()
     ensure_schema_updates(db)
+    primary_lesson_id = lesson_ids[0]
     cur = db.execute('''
         UPDATE questions
         SET lesson_id = ?, type = ?, prompt = ?, answer = ?, choices = ?, image_url = ?
         WHERE id = ?
-    ''', (lesson_id, q_type, prompt, answer, choices, image_url, question_id))
-    db.commit()
+    ''', (primary_lesson_id, q_type, prompt, answer, choices, image_url, question_id))
 
     if cur.rowcount == 0:
         return jsonify({'success': False, 'error': 'Tehtävää ei löytynyt'}), 404
 
+    db.execute('DELETE FROM lesson_questions WHERE question_id = ?', (question_id,))
+    for lid in lesson_ids:
+        if db.execute('SELECT 1 FROM lessons WHERE id = ?', (lid,)).fetchone():
+            db.execute(
+                'INSERT OR IGNORE INTO lesson_questions (lesson_id, question_id) VALUES (?, ?)',
+                (lid, question_id)
+            )
+
+    db.commit()
     return jsonify({'success': True})
 
 
@@ -714,6 +947,8 @@ def delete_question(question_id):
     if not session.get('is_admin'):
         return jsonify({'success': False, 'error': 'Ei admin-oikeuksia'}), 403
     db = get_db()
+    ensure_schema_updates(db)
+    db.execute('DELETE FROM lesson_questions WHERE question_id = ?', (question_id,))
     db.execute('DELETE FROM questions WHERE id = ?', (question_id,))
     db.commit()
     return jsonify({'success': True})
@@ -724,7 +959,12 @@ def delete_question(question_id):
 def get_lesson_questions(lesson_id):
     db = get_db()
     ensure_schema_updates(db)
-    questions = db.execute('SELECT * FROM questions WHERE lesson_id = ?', (lesson_id,)).fetchall()
+    questions = db.execute('''
+        SELECT DISTINCT q.*
+        FROM questions q
+        LEFT JOIN lesson_questions lq ON q.id = lq.question_id
+        WHERE lq.lesson_id = ? OR q.lesson_id = ?
+    ''', (lesson_id, lesson_id)).fetchall()
     q_list = [dict(q) for q in questions]
     random.shuffle(q_list)
     return jsonify(q_list)
@@ -785,27 +1025,58 @@ def ai_hint():
 @app.route('/api/complete_lesson', methods=['POST'])
 @login_required
 def complete_lesson():
-    xp_gained = int((request.json or {}).get('xp', 10))
+    raw_xp = (request.json or {}).get('xp', 10)
+    try:
+        xp_gained = max(1, min(1000, int(raw_xp)))
+    except (TypeError, ValueError):
+        xp_gained = 10
+
+    gems_gained = 5
     db = get_db()
+    ensure_schema_updates(db)
     user_id = session['user_id']
 
-    db.execute(
-        'UPDATE users SET xp = xp + ?, gems = gems + 5 WHERE id = ?',
-        (xp_gained, user_id)
-    )
+    row = db.execute(
+        'SELECT xp, gems, history_data FROM users WHERE id = ?',
+        (user_id,)
+    ).fetchone()
+    if not row:
+        return jsonify({'success': False, 'error': 'Käyttäjää ei löytynyt'}), 404
 
-    user = db.execute('SELECT history_data FROM users WHERE id = ?', (user_id,)).fetchone()
-    if user and user['history_data']:
-        parts = [int(x) for x in user['history_data'].split(',')]
+    new_xp = int(row['xp'] or 0) + xp_gained
+    new_gems = int(row['gems'] or 0) + gems_gained
+
+    if row['history_data']:
+        parts = []
+        for x in str(row['history_data']).split(','):
+            try:
+                parts.append(int(x.strip()))
+            except ValueError:
+                pass
     else:
         parts = [10, 20, 15, 30, 25, 50, 20]
 
+    while len(parts) < 7:
+        parts.insert(0, 0)
+    parts = parts[-7:]
     parts[-1] += xp_gained
     new_history = ','.join(map(str, parts))
-    db.execute('UPDATE users SET history_data = ? WHERE id = ?', (new_history, user_id))
 
+    db.execute('''
+        UPDATE users
+        SET xp = ?, gems = ?, history_data = ?
+        WHERE id = ?
+    ''', (new_xp, new_gems, new_history, user_id))
     db.commit()
-    return jsonify({'success': True})
+
+    return jsonify({
+        'success': True,
+        'xp': new_xp,
+        'gems': new_gems,
+        'xp_gained': xp_gained,
+        'gems_gained': gems_gained,
+        'history_data': new_history
+    })
 
 
 @app.route('/api/follow/<int:target_id>', methods=['POST'])

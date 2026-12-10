@@ -1,6 +1,5 @@
 duolingo_app/
 ├── app.py
-├── schema.sql
 ├── static/
 │   ├── css/
 │   │   └── style.css
